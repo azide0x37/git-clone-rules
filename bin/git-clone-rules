@@ -1,0 +1,81 @@
+#!/usr/bin/env zsh
+
+emulate -L zsh
+set -euo pipefail
+
+base_dir="${GIT_CLONE_RULES_BASE:-$HOME/Development}"
+real_git="${GIT_CLONE_RULES_REAL_GIT:-}"
+script_path="${0:A}"
+
+if [[ -z "$real_git" ]]; then
+  for candidate in ${(f)"$(whence -pa git 2>/dev/null || true)"}; do
+    if [[ -n "$candidate" && "${candidate:A}" != "$script_path" ]]; then
+      real_git="$candidate"
+      break
+    fi
+  done
+fi
+
+if [[ -z "$real_git" ]]; then
+  print -u2 "git-clone-rules: could not find the real git executable"
+  exit 127
+fi
+
+if [[ "${1:-}" != "clone" || "$#" -ne 2 ]]; then
+  exec "$real_git" "$@"
+fi
+
+url="$2"
+owner=""
+repo=""
+
+if [[ "$url" =~ '^git@github\.com:([^/]+)/([^/]+)(\.git)?$' ]]; then
+  owner="$match[1]"
+  repo="$match[2]"
+elif [[ "$url" =~ '^https://github\.com/([^/]+)/([^/]+)(\.git)?/?$' ]]; then
+  owner="$match[1]"
+  repo="$match[2]"
+elif [[ "$url" =~ '^ssh://git@github\.com/([^/]+)/([^/]+)(\.git)?/?$' ]]; then
+  owner="$match[1]"
+  repo="$match[2]"
+else
+  exec "$real_git" "$@"
+fi
+
+repo="${repo%.git}"
+destination="$base_dir/github.com/$owner/$repo"
+display_destination="${destination/#$HOME/~}"
+
+if [[ -e "$destination" ]]; then
+  print -u2 "git-clone-rules: target already exists: $display_destination"
+  exit 1
+fi
+
+print -r -- "About to clone into:"
+print -r -- "  $display_destination"
+print
+
+if [[ -z "${GIT_CLONE_RULES_YES:-}" ]]; then
+  if [[ ! -t 0 ]]; then
+    print -u2 "git-clone-rules: confirmation requires a terminal"
+    print -u2 "Set GIT_CLONE_RULES_YES=1 to run non-interactively."
+    exit 1
+  fi
+
+  print -n -- "Proceed? [y/N] "
+  read -r reply
+  if [[ "$reply" != [Yy]* ]]; then
+    print -r -- "Aborted."
+    exit 1
+  fi
+fi
+
+if [[ -n "${GIT_CLONE_RULES_DRY_RUN:-}" ]]; then
+  print -r -- "Dry run:"
+  print -r -- "  mkdir -p ${(q)destination:h}"
+  print -r -- "  ${(q)real_git} clone ${(q)url} ${(q)destination}"
+  exit 0
+fi
+
+mkdir -p "${destination:h}"
+exec "$real_git" clone "$url" "$destination"
